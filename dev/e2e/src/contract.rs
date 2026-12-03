@@ -24,9 +24,9 @@ use enroute_api::api::v1alpha1::{
     DeleteRepositoryRequest, DiffCommitRequest, FetchFromRemoteRequest, FileChange,
     FindMergeBasesRequest, FindMergeBasesResponse, GetObjectRequest, GetRepositoryRequest,
     IsAncestorRequest, ListCommitsRequest, ListRefsRequest, ListRefsResponse,
-    ListRepositoriesRequest, ListTreeRequest, ObjectFormat, ObjectKind, PushToRemoteRequest,
-    RefFetchOutcome, RefPushOutcome, RefSpec, RefUpdate, Remote, Repository, TreeEntry,
-    UpdateRefsRequest, get_object_response,
+    ListRepositoriesRequest, ListTreeRequest, ObjectFormat, ObjectHeader, ObjectKind,
+    PushToRemoteRequest, RefFetchOutcome, RefPushOutcome, RefSpec, RefUpdate, Remote, Repository,
+    StatObjectsRequest, TreeEntry, UpdateRefsRequest, get_object_response,
 };
 use enroute_api::common::v1alpha1::{ObjectId, RepoKey};
 
@@ -517,6 +517,26 @@ impl Client {
             truncated |= batch.truncated;
         }
         Ok((entries, truncated))
+    }
+
+    pub(crate) async fn stat_objects(
+        &self,
+        repo: &str,
+        object_ids: &[&str],
+    ) -> Result<Vec<ObjectHeader>> {
+        Ok(self
+            .objects
+            .clone()
+            .stat_objects(StatObjectsRequest {
+                repo: Some(repo_key(repo)),
+                object_ids: object_ids
+                    .iter()
+                    .map(|hex| ObjectId { hex: (*hex).into() })
+                    .collect(),
+            })
+            .await?
+            .into_inner()
+            .objects)
     }
 
     /// One object's kind and size, and a handle on its bytes.

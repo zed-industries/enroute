@@ -27,7 +27,7 @@ without the proto files.
 | --- | --- | --- |
 | [`RepositoryService`](#repositoryservice) | `CreateRepository`, `GetRepository`, `ListRepositories`, `DeleteRepository` | Create, inspect, list, and delete repositories |
 | [`RefService`](#refservice) | `ListRefs`, `UpdateRefs`, `IsAncestor` | Read refs, move them, and ask about ancestry |
-| [`ObjectService`](#objectservice) | `GetObject`, `ListTree`, `ListCommits`, `DiffCommit`, `FindMergeBases` | Read objects, trees, history, and diffs |
+| [`ObjectService`](#objectservice) | `GetObject`, `StatObjects`, `ListTree`, `ListCommits`, `DiffCommit`, `FindMergeBases` | Read objects, trees, history, and diffs |
 | [`CommitService`](#commitservice) | `CreateCommit` | Make a commit from file changes |
 | [`SyncService`](#syncservice) | `PushToRemote`, `FetchFromRemote` | Send refs to, or bring refs from, another Git server |
 
@@ -513,6 +513,22 @@ reads; none changes the repository.
 A `TreeEntry` and a `FileChange` hold a path as a `string`. Git stores a path
 as bytes that need not be UTF-8. A path that is not valid UTF-8 arrives with
 the invalid sequences replaced.
+
+### `StatObjects`
+
+Returns the kind and decoded size of up to 10,000 objects in one request,
+without reading their contents. Requests with more than 10,000 IDs return
+`INVALID_ARGUMENT`.
+
+| Request field | Type | Description |
+| --- | --- | --- |
+| `repo` | `RepoKey` | Required. The key of the repository. |
+| `object_ids` | repeated `ObjectId` | Object IDs to inspect, in request order. May be empty. |
+
+`objects` contains one `ObjectHeader` per requested ID in the same order,
+including duplicate IDs. A missing object has `OBJECT_KIND_UNSPECIFIED` and
+size `0`; it does not fail the batch. Invalid IDs return `INVALID_ARGUMENT`,
+and a missing repository returns `NOT_FOUND`.
 
 ### `GetObject`
 

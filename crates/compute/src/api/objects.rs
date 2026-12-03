@@ -8,8 +8,8 @@ use enroute_api::api::v1alpha1::object_service_server::ObjectService;
 use enroute_api::api::v1alpha1::{
     Commit, DiffCommitRequest, DiffCommitResponse, FileChange, FindMergeBasesRequest,
     FindMergeBasesResponse, GetObjectRequest, GetObjectResponse, Identity, ListCommitsRequest,
-    ListCommitsResponse, ListTreeRequest, ListTreeResponse, ObjectHeader, ObjectKind, TreeEntry,
-    get_object_response,
+    ListCommitsResponse, ListTreeRequest, ListTreeResponse, ObjectHeader, ObjectKind,
+    StatObjectsRequest, StatObjectsResponse, TreeEntry, get_object_response,
 };
 
 use crate::contract::wire::{parse_hex, parse_oid, require_oid, wire_oid, wire_time};
@@ -20,6 +20,8 @@ use super::{Api, ResponseStream, streamed};
 
 /// How much of an object's bytes go in one message.
 const OBJECT_CHUNK_BYTES: usize = 512 * 1024;
+
+const STAT_OBJECTS_LIMIT: usize = 10_000;
 
 /// How many changed paths go in one message.
 const DIFF_BATCH_CHANGES: usize = 1_000;
@@ -69,6 +71,41 @@ impl ObjectService for Api {
             });
         }
         Ok(Response::new(streamed(messages)))
+    }
+
+    #[tracing::instrument(name = "enroute::grpc::stat_objects", skip(self, request))]
+    async fn stat_objects(
+        &self,
+        request: Request<StatObjectsRequest>,
+    ) -> Result<Response<StatObjectsResponse>, Status> {
+        let request = request.into_inner();
+        if request.object_ids.len() > STAT_OBJECTS_LIMIT {
+            return Err(Status::invalid_argument(
+                "too many object_ids (maximum 10000)",
+            ));
+        }
+        let (_, snap) = self.snapshot(request.repo.as_ref()).await?;
+        let oids = request
+            .object_ids
+            .iter()
+            .map(parse_oid)
+            .collect::<Result<Vec<_>, _>>()?;
+        let objects = query::stat_objects(&snap, oids)
+            .await
+            .map_err(query::Error::from)?
+            .into_iter()
+            .map(|entry| match entry {
+                Some((kind, size)) => ObjectHeader {
+                    kind: object_kind(kind).into(),
+                    size,
+                },
+                None => ObjectHeader {
+                    kind: ObjectKind::Unspecified.into(),
+                    size: 0,
+                },
+            })
+            .collect();
+        Ok(Response::new(StatObjectsResponse { objects }))
     }
 
     async fn list_tree(

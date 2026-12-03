@@ -297,6 +297,20 @@ pub(crate) async fn get_object(
     Ok((snap.kind(d), snap.load(d).await?))
 }
 
+/// Indexed sizes avoid decoding object contents.
+pub(crate) async fn stat_objects(
+    snap: &Arc<Snapshot>,
+    oids: Vec<Oid>,
+) -> Result<Vec<Option<(Kind, u64)>>> {
+    blocking(snap, move |snap| {
+        Ok(oids
+            .iter()
+            .map(|oid| snap.lookup(oid).map(|id| (snap.kind(id), snap.size(id))))
+            .collect())
+    })
+    .await
+}
+
 /// One path a tree listing names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TreeItem {

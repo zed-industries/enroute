@@ -67,6 +67,7 @@ It answers:
 |                     | `UpdateRefs`       | One outcome per update. Each lands or fails on its own.        |
 |                     | `IsAncestor`       | Whether one commit is in another's history.                    |
 | `ObjectService`     | `GetObject`        | A stream: one header, then the bytes.                          |
+|                     | `StatObjects`      | Kind and decoded size for up to 10,000 IDs, in order; missing IDs have unspecified kind and zero size. |
 |                     | `ListTree`         | A stream of paths under a commit or tree.                      |
 |                     | `ListCommits`      | A stream of commits, newest first, paged.                      |
 |                     | `DiffCommit`       | A stream of changed paths, as blob id pairs.                   |

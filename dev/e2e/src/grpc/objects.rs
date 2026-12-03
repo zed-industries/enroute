@@ -21,6 +21,71 @@ async fn a_blob_reads_back_byte_for_byte() {
     assert_eq!(&bytes[..], b"hello from a blob\n");
 }
 
+#[tokio::test]
+async fn stat_objects_preserves_order_and_matches_decoded_headers() {
+    let (client, id, _tmp, local, _servers) = pushed_repo_serving("body\n").await;
+    git(&["tag", "-a", "v1", "-m", "tag body"], Some(&local)).await;
+    git(&["push", "origin", "v1"], Some(&local)).await;
+
+    let mut ids = Vec::new();
+    for revision in ["HEAD", "HEAD^{tree}", "HEAD:a.txt", "v1"] {
+        ids.push(git(&["rev-parse", revision], Some(&local)).await);
+    }
+    let missing = absent_oid();
+    let requested = [
+        ids[2].trim(),
+        missing.as_str(),
+        ids[0].trim(),
+        ids[1].trim(),
+        ids[2].trim(),
+        ids[3].trim(),
+    ];
+    let headers = client.stat_objects(&id, &requested).await.unwrap();
+    assert_eq!(headers.len(), requested.len());
+    assert_eq!(headers[1].kind(), ObjectKind::Unspecified);
+    assert_eq!(headers[1].size, 0);
+    assert_eq!(headers[0], headers[4]);
+    for (index, kind) in [
+        (0, ObjectKind::Blob),
+        (2, ObjectKind::Commit),
+        (3, ObjectKind::Tree),
+        (5, ObjectKind::Tag),
+    ] {
+        let object = client.get_object(&id, requested[index]).await.unwrap();
+        assert_eq!(headers[index].kind(), kind);
+        assert_eq!(headers[index].size, object.size);
+        let git_size = git(&["cat-file", "-s", requested[index]], Some(&local)).await;
+        assert_eq!(headers[index].size, git_size.trim().parse::<u64>().unwrap());
+    }
+}
+
+#[tokio::test]
+async fn stat_objects_validates_batch_and_repository() {
+    let (client, id) = contract_with_repo().await;
+    assert!(client.stat_objects(&id, &[]).await.unwrap().is_empty());
+    let missing_oid = absent_oid();
+    let maximum = vec![missing_oid.as_str(); 10_000];
+    assert_eq!(
+        client.stat_objects(&id, &maximum).await.unwrap().len(),
+        10_000
+    );
+    let invalid = client.stat_objects(&id, &["zz"]).await.unwrap_err();
+    assert_eq!(status_of(&invalid).code(), tonic::Code::InvalidArgument);
+    let oversized = vec![missing_oid.as_str(); 10_001];
+    let error = client.stat_objects(&id, &oversized).await.unwrap_err();
+    assert_eq!(status_of(&error).code(), tonic::Code::InvalidArgument);
+    let invalid_repo = client.stat_objects("", &[]).await.unwrap_err();
+    assert_eq!(
+        status_of(&invalid_repo).code(),
+        tonic::Code::InvalidArgument
+    );
+    let missing = client
+        .stat_objects("no-such-repository", &[])
+        .await
+        .unwrap_err();
+    assert_eq!(status_of(&missing).code(), tonic::Code::NotFound);
+}
+
 /// A commit reads back as the bytes git itself hashes, so the two agree
 /// about what the object is — `cat-file` is the reference answer.
 #[tokio::test]

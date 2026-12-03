@@ -15,6 +15,9 @@ service ObjectService {
   // One object's kind and size, then its bytes.
   rpc GetObject(GetObjectRequest) returns (stream GetObjectResponse);
 
+  // Returns metadata for up to 10,000 objects without reading their contents.
+  rpc StatObjects(StatObjectsRequest) returns (StatObjectsResponse);
+
   // Every path under a commit's tree, recursively.
   rpc ListTree(ListTreeRequest) returns (stream ListTreeResponse);
 
@@ -46,6 +49,16 @@ service ObjectService {
 message GetObjectRequest {
   common.v1alpha1.RepoKey repo = 1;
   common.v1alpha1.ObjectId object_id = 2;
+}
+
+message StatObjectsRequest {
+  common.v1alpha1.RepoKey repo = 1;
+  repeated common.v1alpha1.ObjectId object_ids = 2;
+}
+
+message StatObjectsResponse {
+  // Matches request order; missing objects have unspecified kind and zero size.
+  repeated ObjectHeader objects = 1;
 }
 
 message ListTreeRequest {
