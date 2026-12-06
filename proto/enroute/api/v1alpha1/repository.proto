@@ -36,8 +36,8 @@ service RepositoryService {
 
 message Repository {
   common.v1alpha1.RepoKey repo = 1;
-  // Where `HEAD` points. Set at creation and never changed here — moving it
-  // is a ref update like any other.
+  // Where `HEAD` points. Set at creation and never changed here — move it
+  // with `RefService.UpdateRefs`.
   string default_branch = 2;
   // Unset until something has been pushed. Present so a caller can build a
   // repository listing without walking refs for a timestamp.

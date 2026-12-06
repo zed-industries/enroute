@@ -86,6 +86,13 @@ message UpdateRefsRequest {
   // All or none, as `git push --atomic`: one refused update refuses the
   // rest with REASON_ATOMIC_FAILURE, and no ref moves.
   bool atomic = 3;
+  // Point `HEAD` at this branch, e.g. `refs/heads/main`, in the same log
+  // entry as `updates`. Unset leaves `HEAD` where it is. The updates are
+  // checked against the new `HEAD`, so one call can move `HEAD` off a branch
+  // and delete it. A refused atomic call leaves `HEAD` where it is too. In a
+  // repository that a push created, a `HEAD` on a missing branch moves to
+  // `refs/heads/main`, `refs/heads/master`, or the first branch.
+  optional string default_branch = 4;
 }
 
 message IsAncestorRequest {

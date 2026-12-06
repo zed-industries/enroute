@@ -386,28 +386,27 @@ impl Client {
         repo: &str,
         updates: Vec<RefUpdate>,
     ) -> Result<Vec<RefOutcome>> {
-        self.update_refs_with(repo, updates, false).await
+        self.update_refs_with(UpdateRefsRequest {
+            repo: Some(repo_key(repo)),
+            updates,
+            ..Default::default()
+        })
+        .await
     }
 
-    /// [`Self::update_refs`], all or none if `atomic`.
+    /// Send `request`, and read back what each update did.
     ///
     /// # Errors
     ///
     /// Returns an error if the call fails.
     pub(crate) async fn update_refs_with(
         &self,
-        repo: &str,
-        updates: Vec<RefUpdate>,
-        atomic: bool,
+        request: UpdateRefsRequest,
     ) -> Result<Vec<RefOutcome>> {
         let response = self
             .refs
             .clone()
-            .update_refs(UpdateRefsRequest {
-                repo: Some(repo_key(repo)),
-                updates,
-                atomic,
-            })
+            .update_refs(request)
             .await
             .context("calling update_refs")?
             .into_inner();

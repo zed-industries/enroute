@@ -16,7 +16,10 @@ Refs outside the prefixes are not read or changed.
 The call does not change the repository's default branch. To mirror a remote
 whose default branch is not `main`, create the repository with the remote's
 default branch, for example `refs/heads/master`. Otherwise a clone finds `HEAD`
-pointing at a ref that does not exist, and checks out nothing.
+pointing at a ref that does not exist, and checks out nothing. If the remote's
+default branch changes later, move `HEAD` with `UpdateRefs` and
+`default_branch` before the fetch. Otherwise the fetch cannot delete the old
+default branch.
 
 A Git host that hides private repositories answers a missing repository the
 same way as a bad credential, so a wrong URL can also fail with

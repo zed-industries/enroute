@@ -46,6 +46,9 @@ pub(crate) struct PushRequest {
     pub options: Vec<String>,
     /// Offset of the pack data in the request body.
     pub pack_offset: usize,
+    /// The `HEAD` an application lands with the commands. Never set by a
+    /// git client.
+    pub head: Option<String>,
 }
 
 impl PushRequest {
@@ -126,6 +129,7 @@ pub(crate) fn parse_request(body: &[u8]) -> Result<PushRequest> {
         format,
         options,
         pack_offset: r.pos,
+        head: None,
     })
 }
 

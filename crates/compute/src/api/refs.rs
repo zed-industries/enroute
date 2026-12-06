@@ -14,6 +14,7 @@ use enroute_api::api::v1alpha1::{
 
 use crate::access::Hidden;
 use crate::contract::wire::{optional_oid, require_oid, wire_oid, wire_system_time};
+use crate::git::refname::{self, Mode};
 use crate::protocol::receive_pack::PushCommand;
 use crate::push::{BadCommand, Refusal};
 use crate::query::{self, RefView};
@@ -61,6 +62,14 @@ impl RefService for Api {
         // A missing repository wins over a malformed update.
         let (key, snap) = self.snapshot(request.repo.as_ref()).await?;
         let format = snap.format();
+        let head = request.default_branch;
+        if let Some(branch) = &head
+            && !(branch.starts_with("refs/heads/") && refname::valid(branch, Mode::Set))
+        {
+            return Err(Status::invalid_argument(format!(
+                "default_branch must be a branch under refs/heads/: {branch}"
+            )));
+        }
         let commands = request
             .updates
             .into_iter()
@@ -87,6 +96,7 @@ impl RefService for Api {
                 format,
                 commands,
                 request.atomic,
+                head,
                 None::<remote::PackStream>,
             )
             .await

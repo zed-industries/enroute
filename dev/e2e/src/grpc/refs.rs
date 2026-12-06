@@ -3,10 +3,10 @@
 //! Moving one is how an application merges: a fast-forward introduces no
 //! objects, so the whole update is a ref move with no packfile anywhere in it.
 
-use enroute_api::api::v1alpha1::RefUpdate;
 use enroute_api::api::v1alpha1::ref_update_outcome::rejection::Reason;
+use enroute_api::api::v1alpha1::{RefUpdate, UpdateRefsRequest};
 
-use crate::contract::oid;
+use crate::contract::{oid, repo_key};
 use crate::support::Scratch;
 
 use super::support::{absent_oid, hook_backed_repo, pushed_repo, status_of, tip};
@@ -371,14 +371,15 @@ async fn an_atomic_call_lands_all_or_none() {
         new_object_id: oid(to.to_string()),
     };
     let outcomes = client
-        .update_refs_with(
-            &repo,
-            vec![
+        .update_refs_with(UpdateRefsRequest {
+            repo: Some(repo_key(&repo)),
+            updates: vec![
                 create(TRUNK, &second.oid),
                 create("refs/heads/nope", &stranger.oid),
             ],
-            true,
-        )
+            atomic: true,
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert_eq!(
@@ -394,14 +395,15 @@ async fn an_atomic_call_lands_all_or_none() {
     assert_eq!(tip(&client, &repo, TRUNK).await, None, "nothing may move");
 
     let outcomes = client
-        .update_refs_with(
-            &repo,
-            vec![
+        .update_refs_with(UpdateRefsRequest {
+            repo: Some(repo_key(&repo)),
+            updates: vec![
                 create(TRUNK, &second.oid),
                 create("refs/tags/v1", &first.oid),
             ],
-            true,
-        )
+            atomic: true,
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert!(
@@ -605,4 +607,91 @@ async fn git_push_rules_hold() {
         tip(&client, &repo, TRUNK).await.as_deref(),
         Some(second.oid.as_str())
     );
+}
+
+/// A call can move `HEAD` and delete the branch it named before, as when a
+/// mirrored repository changes its default branch and removes the old one.
+#[tokio::test]
+async fn a_call_moves_head_off_a_branch_it_deletes() {
+    let (stack, client, repo) = hook_backed_repo(TRUNK).await;
+    let scratch = Scratch::new().await;
+    let commit = scratch.commit(b"one\n", None, "first").await;
+    stack.seed(&repo, TRUNK, &scratch, &commit).await;
+    stack.seed(&repo, BRANCH, &scratch, &commit).await;
+
+    let outcomes = client
+        .update_refs_with(UpdateRefsRequest {
+            repo: Some(repo_key(&repo)),
+            updates: vec![RefUpdate {
+                refname: TRUNK.to_string(),
+                old_object_id: oid(commit.oid.clone()),
+                new_object_id: None,
+            }],
+            default_branch: Some(BRANCH.to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(outcomes[0].reason, None, "{outcomes:?}");
+    assert_eq!(tip(&client, &repo, TRUNK).await, None);
+    assert_eq!(
+        client.list_refs(&repo).await.unwrap().default_branch,
+        BRANCH
+    );
+}
+
+/// A call with no updates only moves `HEAD`.
+#[tokio::test]
+async fn a_call_moves_head_alone() {
+    let (stack, client, repo) = hook_backed_repo(TRUNK).await;
+    let scratch = Scratch::new().await;
+    let commit = scratch.commit(b"one\n", None, "first").await;
+    stack.seed(&repo, TRUNK, &scratch, &commit).await;
+
+    let outcomes = client
+        .update_refs_with(UpdateRefsRequest {
+            repo: Some(repo_key(&repo)),
+            default_branch: Some(BRANCH.to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    assert!(outcomes.is_empty(), "{outcomes:?}");
+    assert_eq!(
+        client.list_refs(&repo).await.unwrap().default_branch,
+        BRANCH
+    );
+}
+
+/// A refused atomic call leaves `HEAD` where it is.
+#[tokio::test]
+async fn a_refused_atomic_call_keeps_head() {
+    let (stack, client, repo) = hook_backed_repo(TRUNK).await;
+    let scratch = Scratch::new().await;
+    let commit = scratch.commit(b"one\n", None, "first").await;
+    stack.seed(&repo, TRUNK, &scratch, &commit).await;
+    let stranger = scratch.commit(b"unsent\n", None, "unsent").await;
+
+    let outcomes = client
+        .update_refs_with(UpdateRefsRequest {
+            repo: Some(repo_key(&repo)),
+            updates: vec![RefUpdate {
+                refname: BRANCH.to_string(),
+                old_object_id: None,
+                new_object_id: oid(stranger.oid.clone()),
+            }],
+            atomic: true,
+            default_branch: Some(BRANCH.to_string()),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        outcomes[0].reason,
+        Some(Reason::MissingObjects),
+        "{outcomes:?}"
+    );
+    assert_eq!(client.list_refs(&repo).await.unwrap().default_branch, TRUNK);
 }

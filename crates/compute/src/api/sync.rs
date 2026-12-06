@@ -68,7 +68,7 @@ impl SyncService for Api {
 
         let landed = self
             .compute
-            .land_commands(key.as_str(), snap.format(), changes, false, pack)
+            .land_commands(key.as_str(), snap.format(), changes, false, None, pack)
             .await;
         // A pack cut off by the remote fails the landing too; the remote's
         // error is the one the caller can act on.

@@ -172,6 +172,8 @@ The response holds the `Repository`.
   the request if the difference matters.
 - **Before the first push.** To give a repository a default branch other than
   `refs/heads/main`, call `CreateRepository` before the first push creates it.
+  To move `HEAD` later, call [`UpdateRefs`](#updaterefs) with
+  `default_branch`.
 
 | Status | Cause |
 | --- | --- |
@@ -366,6 +368,7 @@ ref's current value.
 | `repo` | `RepoKey` | Required. The key of the repository. |
 | `updates` | `RefUpdate[]` | The updates. Outcomes come back in this order. |
 | `atomic` | `bool` | Land all updates or none, as `git push --atomic` does. |
+| `default_branch` | `optional string` | Point `HEAD` at this branch, under `refs/heads/`, with the updates. Unset leaves `HEAD` where it is. |
 
 | `RefUpdate` field | Type | Description |
 | --- | --- | --- |
@@ -408,10 +411,18 @@ updates land and others are rejected.
   under `refs/heads/` must point to a commit. Other refs can point to any
   stored object. Enroute stores any valid refname, including `refs/notes/*`
   and namespaces that your application invents.
+- **Moving `HEAD`.** The updates are checked against the new `default_branch`,
+  so one call can move `HEAD` off a branch and delete that branch. A call with
+  no updates moves `HEAD` alone. A rejected `atomic` call leaves `HEAD` where
+  it is. A repository that `CreateRepository` created keeps `HEAD` on the
+  branch even while the branch does not exist. In a repository that a push
+  created, `HEAD` on a missing branch moves to `refs/heads/main`,
+  `refs/heads/master`, or the first branch.
 
 | Status | Cause |
 | --- | --- |
 | `INVALID_ARGUMENT` | A delete has no `old_object_id`. Nothing changes |
+| `INVALID_ARGUMENT` | `default_branch` is set and is not a valid branch under `refs/heads/`. Nothing changes |
 
 In this call, the create of `refs/heads/release` lands. The move of `main` is
 rejected because `main` does not hold the `old_object_id` that the call names:

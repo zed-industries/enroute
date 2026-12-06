@@ -227,6 +227,14 @@ impl Compute {
         let sent = pending(status);
         // Objects no ref will name are not worth an entry.
         if sent.is_empty() {
+            let refused = req.has("atomic") && !req.commands.is_empty();
+            if let Some(head) = req.head.as_ref().filter(|_| !refused) {
+                let commit = Commit {
+                    head: Some(head.clone()),
+                    ..Default::default()
+                };
+                self.commit(name, epoch, None, commit).await?;
+            }
             return Ok(None);
         }
         self.land(name, epoch, layer, req, &sent, status)
@@ -246,6 +254,9 @@ impl Compute {
         sent: &[usize],
         status: &mut [Status],
     ) -> Result<Instant> {
+        // Only the last commit of a split push carries HEAD, so a concurrent
+        // move between the two is not undone.
+        let last = sent.len() == pending(status).len();
         let c = self
             .commit(
                 name,
@@ -255,6 +266,7 @@ impl Compute {
                     updates: ref_updates(req, sent),
                     atomic: req.has("atomic"),
                     pushed_at_ms: now_ms(),
+                    head: req.head.clone().filter(|_| last),
                     ..Default::default()
                 },
             )
@@ -276,7 +288,8 @@ impl Compute {
 
     /// Land `commands` for the application, with the objects in `pack`, as
     /// a push with no hooks: the same checks, all or none if `atomic`, and
-    /// one log entry. A fetch from a remote and `UpdateRefs` land this way.
+    /// one log entry, which points `HEAD` at `head` if set. A fetch from a
+    /// remote and `UpdateRefs` land this way.
     /// Returns each command with its refusal, or the inner `Err` when the
     /// pack itself is refused.
     ///
@@ -290,6 +303,7 @@ impl Compute {
         format: ObjectFormat,
         commands: Vec<PushCommand>,
         atomic: bool,
+        head: Option<String>,
         pack: Option<S>,
     ) -> Result<std::result::Result<Vec<(PushCommand, Option<Refusal>)>, String>>
     where
@@ -302,6 +316,7 @@ impl Compute {
             format,
             options: Vec::new(),
             pack_offset: 0,
+            head,
         };
         let (mut body, req) = match pack {
             Some(pack) => self.receive_with(pack, false, move |_| Ok(req)).await?,
@@ -688,7 +703,8 @@ fn check_commands(snap: &Snapshot, ing: &Ingested, req: &PushRequest) -> Vec<Opt
                 if !refname::valid(&c.name, Mode::Delete) {
                     return Some(BadCommand::Name);
                 }
-                return (c.name == snap.meta.head).then_some(BadCommand::DeleteCurrent);
+                let head = req.head.as_deref().unwrap_or(&snap.meta.head);
+                return (c.name == head).then_some(BadCommand::DeleteCurrent);
             }
             if !refname::valid(&c.name, Mode::Set) {
                 return Some(BadCommand::Name);

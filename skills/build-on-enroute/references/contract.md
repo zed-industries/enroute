@@ -94,7 +94,7 @@ any push, or to set its default branch.
 **`CreateRepository` is idempotent on the key.** A second create with the same
 key answers with the same repository and makes nothing new. A retry needs no
 bookkeeping. `default_branch` is read only by the create that makes the
-repository.
+repository. Move `HEAD` later with `UpdateRefs.default_branch`.
 
 **`ListRepositories` is the one read that starts from no key.** It exists for
 an application whose own table went missing, and for finding a repository
