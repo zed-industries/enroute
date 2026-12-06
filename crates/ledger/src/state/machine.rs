@@ -295,8 +295,17 @@ fn evaluate_commit(
         c.last_push_ms = c.last_push_ms.max(commit.pushed_at_ms);
         change.last_push_ms = Some(c.last_push_ms);
     }
-    if !c.keep_head {
-        change.head = fix_head(state)?;
+    let refused = commit.atomic && errors.iter().any(Option::is_some);
+    if let Some(head) = commit.head.as_ref().filter(|_| !refused)
+        && *head != state.head()?
+    {
+        state.set_head(head)?;
+        change.head = Some(head.clone());
+    }
+    if !c.keep_head
+        && let Some(fixed) = fix_head(state)?
+    {
+        change.head = Some(fixed);
     }
     out.ref_results = errors
         .into_iter()
@@ -1288,6 +1297,67 @@ mod tests {
         assert_eq!(m.head, "refs/heads/main");
         apply_followed(&mut m, 3, &set_ref("refs/heads/main", Some(a), None));
         assert_eq!(m.head, "refs/heads/dev");
+    }
+
+    /// A commit that names a HEAD moves a kept HEAD in the same change as
+    /// its ref updates, so it can delete the branch HEAD named before.
+    #[test]
+    fn a_commit_moves_a_kept_head() {
+        let mut m = Twin::new();
+        let mut round = m.store.round();
+        round.set_head(LOG, b"refs/heads/master");
+        let c = round.counters(LOG).unwrap();
+        round.set_counters(
+            LOG,
+            Counters {
+                keep_head: true,
+                ..c
+            },
+        );
+        round.commit().unwrap();
+        (m.m.head, m.m.keep_head) = ("refs/heads/master".into(), true);
+        let a = Oid::sha1([1; 20]);
+        apply_followed(&mut m, 1, &set_ref("refs/heads/master", None, Some(a)));
+        apply_followed(&mut m, 2, &set_ref("refs/heads/main", None, Some(a)));
+        let o = apply_followed(
+            &mut m,
+            3,
+            &Command::commit(
+                "r",
+                Commit {
+                    updates: vec![update("refs/heads/master", Some(a), None)],
+                    head: Some("refs/heads/main".into()),
+                    ..Default::default()
+                },
+            ),
+        );
+        assert!(o.ref_results[0].error.is_none());
+        assert_eq!(m.head, "refs/heads/main");
+        assert!(!m.refs.contains_key("refs/heads/master"));
+    }
+
+    /// A refused atomic commit leaves HEAD where it was.
+    #[test]
+    fn a_refused_atomic_commit_keeps_head() {
+        let mut m = Twin::new();
+        let (a, b) = (Oid::sha1([1; 20]), Oid::sha1([2; 20]));
+        apply_followed(&mut m, 1, &set_ref("refs/heads/main", None, Some(a)));
+        apply_followed(&mut m, 2, &set_ref("refs/heads/dev", None, Some(a)));
+        let o = apply_followed(
+            &mut m,
+            3,
+            &Command::commit(
+                "r",
+                Commit {
+                    updates: vec![update("refs/heads/main", Some(b), Some(a))],
+                    atomic: true,
+                    head: Some("refs/heads/dev".into()),
+                    ..Default::default()
+                },
+            ),
+        );
+        assert!(o.ref_results[0].error.is_some());
+        assert_eq!(m.head, "refs/heads/main");
     }
 
     /// A commit of one ref update.

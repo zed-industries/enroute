@@ -108,6 +108,9 @@ message Commit {
   // The proposer's time (Unix milliseconds): RepoMeta.ref_updated_ms of
   // each ref the commit sets. 0: unknown.
   uint64 updated_at_ms = 6;
+  // Point HEAD here. Applied with `updates`, so a commit can delete the
+  // branch HEAD named before. Ignored when an atomic commit is refused.
+  optional string head = 7;
 }
 
 // A layer a replacement removes.
