@@ -138,6 +138,8 @@ api = "0.0.0.0:50051"
 git = "0.0.0.0:8080"
 
 [git]
+# To let a web client read Git responses, list its origins, such as ["https://app.example.com"].
+cors_allowed_origins = []
 # A push to a missing repository creates it: under the URL path without
 # authorize, and under the granted key with it. Set false to create
 # repositories only with CreateRepository.

@@ -16,6 +16,7 @@ is bytes. `MiB` and `GiB` are powers of 1024, and `MB` and `GB` are powers of
 | `bucket.uri` | — | Permanent object store. A `file://` bucket takes no query |
 | `bucket.credentials` | none | Store access key and secret |
 | `git.allow_private_remotes` | `false` | Permit HTTP and private remote addresses for `PushToRemote`, `FetchFromRemote`, and `ListRemoteRefs`. Does not apply to a call that sets `Remote.address_overrides`; see [Override address resolution](push-to-a-remote.md#override-address-resolution) |
+| `git.cors_allowed_origins` | `[]` | Exact HTTP or HTTPS origins that can read Git responses in a browser. See [Browser access](../operate/security.md#browser-access) |
 | `git.create_on_push` | `true` | A push to a repository that does not exist creates it. `false` means only `CreateRepository` creates repositories |
 | `git.default_object_format` | `"sha1"` | `"sha1"` or `"sha256"`: the object format of a repository a push creates, and of one `CreateRepository` creates without `object_format`. `"sha256"` needs `ledger.allow_sha256` |
 | `git.max_object_size` | `"100 MiB"` | A push or API commit with a larger object fails, and so does a delta that builds one. A push gets the reason in its report |

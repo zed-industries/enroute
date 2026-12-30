@@ -53,7 +53,7 @@ pub struct Config {
     /// Which hooks Enroute calls, which is none by default.
     #[serde(default)]
     pub hooks: Hooks,
-    /// How pushes behave, to Enroute and from it.
+    /// Git requests and transfers to and from remotes.
     #[serde(default)]
     pub git: Git,
     /// Where spans go, if anywhere.
@@ -374,10 +374,13 @@ pub struct Hooks {
     pub pre_receive_mode: PreReceiveMode,
 }
 
-/// How pushes to Enroute, and from it to a remote, behave.
+/// Git requests and transfers to and from remotes.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Git {
+    /// Exact HTTP or HTTPS origins that can read Git responses in a browser.
+    #[serde(deserialize_with = "cors_origins")]
+    pub cors_allowed_origins: Vec<String>,
     /// A push to a missing repository creates it.
     pub create_on_push: bool,
     /// The object format of a repository whose creator names none: one a
@@ -400,6 +403,7 @@ pub struct Git {
 impl Default for Git {
     fn default() -> Self {
         Self {
+            cors_allowed_origins: Vec::new(),
             create_on_push: true,
             default_object_format: ObjectFormat::Sha1,
             allow_private_remotes: false,
@@ -407,6 +411,28 @@ impl Default for Git {
             max_pack_size: None,
         }
     }
+}
+
+/// Match the origin as a browser sends it, not a URL with a path or credentials.
+fn cors_origins<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    use serde::de::Error as _;
+
+    Vec::<String>::deserialize(deserializer)?
+        .into_iter()
+        .map(|raw| {
+            let origin = expand::expand(&raw).map_err(D::Error::custom)?;
+            let url = url::Url::parse(&origin).map_err(D::Error::custom)?;
+            if !matches!(url.scheme(), "http" | "https")
+                || origin.contains('*')
+                || url.origin().ascii_serialization() != origin
+            {
+                return Err(D::Error::custom("expected an exact HTTP or HTTPS origin"));
+            }
+            Ok(origin)
+        })
+        .collect()
 }
 
 impl Config {
@@ -468,6 +494,10 @@ impl Config {
     pub fn node(&self) -> Result<node::Config> {
         let mut config = self.node.engine(&self.bucket, &self.layers, &self.ledger)?;
         config.io = self.store_io;
+        config
+            .compute
+            .cors_allowed_origins
+            .clone_from(&self.git.cors_allowed_origins);
         config.compute.create_on_push = self.git.create_on_push;
         config.compute.default_object_format = self.git.default_object_format;
         config.compute.max_object_bytes = self.git.max_object_size.as_u64();
@@ -1032,6 +1062,25 @@ mod tests {
     }
 
     const NODE: &str = "bucket.uri = \"memory:///o\"\n[node]\ndata_dir = \"/data\"\n";
+
+    #[test]
+    fn git_cors_accepts_only_explicit_web_origins() {
+        for origin in [
+            "*",
+            "null",
+            "https://*.example",
+            "file:///tmp",
+            "https://user@app.example",
+            "https://app.example/path",
+            "https://app.example?query",
+            "https://app.example#fragment",
+        ] {
+            let toml = format!(
+                "bucket.uri = \"memory:///o\"\ngit.cors_allowed_origins = [\"{origin}\"]\n"
+            );
+            assert!(refused(&toml).contains("cors_allowed_origins"), "{origin}");
+        }
+    }
 
     #[test]
     fn no_hooks_table_means_no_hooks_and_pushes_create() {

@@ -38,8 +38,7 @@ tonic.workspace = true
 
 object_store.workspace = true
 url.workspace = true
-# For `HeaderName` alone: a header a deployment names is refused where it is
-# configured rather than by the first call that carries it.
+# Validate HTTP headers when loading the configuration.
 http.workspace = true
 
 tokio.workspace = true
@@ -213,6 +212,7 @@ tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["io", "io-util"] }
 async-compression = { version = "0.4", features = ["tokio", "gzip"] }
 tower = "0.5"
+tower-http = { version = "0.6", features = ["cors"] }
 bytes = "1"
 # Decoding a git URL segment by segment. Not `url`, which parses a whole URL
 # and would resolve the `.` and `..` a repository path must instead refuse.

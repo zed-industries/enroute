@@ -244,6 +244,125 @@ async fn grant_names_the_repository_and_its_ctx_reaches_the_hooks() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn git_cors_allows_preflight_but_still_authorizes_git_requests() {
+    let config: enroute::config::Config = r#"
+        bucket.uri = "memory:///objects"
+        node.data_dir = "/data"
+        git.cors_allowed_origins = ["https://app.example", "http://localhost:3000"]
+    "#
+    .parse()
+    .unwrap();
+    let host = Arc::new(Host::default());
+    let hooks = HostHooks {
+        authorize: Some(host.clone()),
+        ..HostHooks::default()
+    };
+    let server = Server::start_hooked(hooks, |node| {
+        node.compute = config.node().unwrap().compute;
+    })
+    .await;
+    let client = reqwest::Client::new();
+    let repo = server.repo_url("widgets");
+    let preflight = |origin| {
+        client
+            .request(reqwest::Method::OPTIONS, format!("{repo}/git-upload-pack"))
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "authorization,content-type,git-protocol",
+            )
+            .send()
+    };
+    let allowed = preflight("http://localhost:3000").await.unwrap();
+    assert!(allowed.status().is_success());
+    let headers = allowed.headers();
+    assert_eq!(
+        headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "http://localhost:3000"
+    );
+    assert!(
+        headers[header::ACCESS_CONTROL_ALLOW_METHODS]
+            .to_str()
+            .unwrap()
+            .contains("POST")
+    );
+    let names = headers[header::ACCESS_CONTROL_ALLOW_HEADERS]
+        .to_str()
+        .unwrap();
+    for name in ["authorization", "content-type", "git-protocol"] {
+        assert!(
+            names
+                .split(',')
+                .any(|s| s.trim().eq_ignore_ascii_case(name))
+        );
+    }
+    let denied = preflight("http://localhost:3001").await.unwrap();
+    assert!(
+        !denied
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+    );
+    assert!(host.spelled.lock().unwrap().is_empty());
+
+    let discovery = client.get(format!("{repo}/info/refs?service=git-upload-pack"));
+    let response = discovery
+        .header(header::ORIGIN, "https://app.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://app.example"
+    );
+    assert!(response.headers().contains_key(header::WWW_AUTHENTICATE));
+    assert_eq!(host.spelled.lock().unwrap().len(), 1);
+
+    for (origin, allowed) in [
+        ("https://app.example", true),
+        ("https://app.example.invalid", false),
+    ] {
+        let response = client
+            .get(format!("{repo}/info/refs?service=git-receive-pack"))
+            .header(header::ORIGIN, origin)
+            .header(header::AUTHORIZATION, ALICE)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .map(|value| value.to_str().unwrap()),
+            allowed.then_some(origin),
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_cors_is_off_by_default() {
+    let server = Server::start().await;
+    let response = reqwest::Client::new()
+        .request(
+            reqwest::Method::OPTIONS,
+            format!("{}/git-upload-pack", server.repo_url("r")),
+        )
+        .header(header::ORIGIN, "https://app.example")
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 405);
+    assert!(
+        !response
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn denials_map_to_http() {
     let (server, _host) = start().await;
     let git = Git::new();

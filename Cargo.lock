@@ -973,6 +973,7 @@ dependencies = [
  "tokio-util",
  "tonic",
  "tonic-reflection",
+ "tower-http",
  "tracing",
  "url",
  "zerocopy",

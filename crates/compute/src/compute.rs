@@ -64,6 +64,8 @@ pub struct ComputeConfig {
     /// A git push or an API commit to a missing repository creates it.
     /// Without, it is not found, and only [`Compute::create_repo`] creates.
     pub create_on_push: bool,
+    /// Origins that can read Git responses in a browser. Empty disables CORS.
+    pub cors_allowed_origins: Vec<String>,
     /// How a repository is made to name its objects when its creator does
     /// not say: a create on push, or [`Compute::create_repo`].
     pub default_object_format: ObjectFormat,
@@ -88,6 +90,7 @@ impl Default for ComputeConfig {
             sweep_interval: std::time::Duration::from_secs(3600),
             sweep_retention: std::time::Duration::from_hours(6),
             create_on_push: true,
+            cors_allowed_origins: Vec::new(),
             default_object_format: ObjectFormat::Sha1,
             max_object_bytes: 100 << 20,
             max_pack_bytes: None,

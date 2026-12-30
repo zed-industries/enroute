@@ -102,6 +102,26 @@ Never expose `listen.git` with `authorize` off. Enable it in `hooks.enabled`
 before you bind Git to any interface other than loopback. See
 [Enable hooks](../reference/hooks.md#enable-hooks).
 
+### Browser access
+
+If you serve a web client and Git from different origins, list the origins
+of the web client on each compute node:
+
+```toml
+[git]
+cors_allowed_origins = ["https://app.example.com", "http://localhost:3000"]
+```
+
+Use the exact `Origin` header value, including any nondefault port. Do not
+include a path, trailing slash, or wildcard. By default, Enroute sends no
+cross-origin resource sharing (CORS) headers.
+
+Enroute answers preflight requests without calling `authorize`. It allows
+`GET` and `POST` with the `Authorization`, `Content-Type`, and `Git-Protocol`
+headers. The browser can read Git responses, including errors, from an
+allowed origin. CORS does not grant repository access. The same hooks run
+for Git requests from browsers and native clients.
+
 ## Hook signatures
 
 Enroute signs each hook with Ed25519 HTTP Message Signatures (RFC 9421).

@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use axum::Router;
@@ -9,6 +10,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::Instrument as _;
 
 use crate::access::{Access, Denial, GitRequest, Grant, Hidden, hidden_refs};
@@ -26,7 +28,24 @@ const MAX_UPLOAD_PACK_REQUEST: usize = 256 << 20;
 
 /// Git's smart HTTP (the git port).
 pub fn git_router(node: Arc<Compute>) -> Router {
-    Router::new().fallback(dispatch).with_state(node)
+    let router = Router::new().fallback(dispatch);
+    let origins = node.config.cors_allowed_origins.clone();
+    if origins.is_empty() {
+        return router.with_state(node);
+    }
+    // Browsers send preflights without credentials, before the authorize hook can run.
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin, _| {
+            origins.iter().any(|allowed| origin == allowed.as_str())
+        }))
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("git-protocol"),
+        ])
+        .max_age(Duration::from_hours(1));
+    router.layer(cors).with_state(node)
 }
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
