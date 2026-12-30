@@ -1,227 +1,75 @@
-name: release
+name: Publish Zed Enroute image
 
-on:
-  workflow_dispatch:
-    inputs:
-      overwrite:
-        description: Publish over a version that is already published
-        type: boolean
-        default: false
+on: workflow_dispatch
 
-concurrency:
-  group: release-image-${{ github.ref_name }}
-  cancel-in-progress: false
+concurrency: zed-enroute-image
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
-  RELEASE_IMAGE: ghcr.io/enroute-sh/enroute
-  CHANNELS: main
+  IMAGE: ghcr.io/zed-industries/enroute
 
 jobs:
-  version:
+  source:
+    if: github.repository == 'zed-industries/enroute'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: read
     outputs:
-      version: ${{ steps.read.outputs.version }}
+      commit: ${{ steps.checkout.outputs.commit }}
     steps:
+      # Pin both architecture builds to the same revision if zed moves during the run.
       - uses: actions/checkout@v7
-
-      - name: Check the branch is a channel
-        env:
-          BRANCH: ${{ github.ref_name }}
-        run: |
-          for channel in ${CHANNELS}; do
-            if [ "${channel}" = "${BRANCH}" ]; then
-              exit 0
-            fi
-          done
-          echo "::error::${BRANCH} is not a release channel (${CHANNELS})."
-          exit 1
-
-      - name: Read the version
-        id: read
-        run: |
-          version="$(awk '
-            /^\[workspace\.package\]/ { in_table = 1; next }
-            /^\[/                     { in_table = 0 }
-            in_table && /^version[[:space:]]*=/ {
-              gsub(/^version[[:space:]]*=[[:space:]]*"|"[[:space:]]*$/, "")
-              print
-              exit
-            }
-          ' Cargo.toml)"
-          test -n "${version}"
-          echo "version=${version}" >>"${GITHUB_OUTPUT}"
-
-      - name: Check the version is not a pre-release
-        env:
-          VERSION: ${{ steps.read.outputs.version }}
-        run: |
-          case "${VERSION}" in
-            *-*)
-              echo "::error::${VERSION} is a pre-release, which ${CHANNELS} does not publish."
-              exit 1
-              ;;
-          esac
-
-      - uses: docker/login-action@v4
+        id: checkout
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check the version is unpublished
-        env:
-          VERSION: ${{ steps.read.outputs.version }}
-          OVERWRITE: ${{ inputs.overwrite }}
-        run: |
-          if docker buildx imagetools inspect "${IMAGE}:${VERSION}" >/dev/null 2>&1; then
-            if [ "${OVERWRITE}" = "true" ]; then
-              echo "::warning::${IMAGE}:${VERSION} is published, and this run overwrites it."
-            else
-              echo "::error::${IMAGE}:${VERSION} is published. Bump the version, or run with overwrite."
-              exit 1
-            fi
-          fi
-
-      - name: Check the skill starts this release
-        env:
-          VERSION: ${{ steps.read.outputs.version }}
-        run: |
-          for page in skills/build-on-enroute/SKILL.md skills/build-on-enroute/references/local-stack.md; do
-            if ! grep -q "${RELEASE_IMAGE}:${VERSION} dev" "${page}"; then
-              echo "::error::${page} does not start ${VERSION}: an installed skill would start the wrong Enroute."
-              grep -n "${RELEASE_IMAGE}:" "${page}" || true
-              exit 1
-            fi
-          done
-
-  lint:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
+          ref: refs/heads/zed
       - run: cargo fmt --all --check
+      - run: cargo test --locked -p enroute --lib --test access git_cors
 
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - uses: bufbuild/buf-setup-action@v1
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - run: cargo install cargo-machete --locked
-
-      - run: cargo xtask lint
-
-  linux:
-    needs: [version, lint]
-    runs-on: ${{ matrix.runner }}
+  image:
+    needs: source
     strategy:
-      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            platform: linux/amd64
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - run: python3 -m pip install ziglang==0.17.0
-
-      - run: cargo install cargo-zigbuild --version 0.23.4 --locked
-
-      - run: cargo zigbuild --release --locked -p enroute --bin enroute --target ${{ matrix.target }}.2.28
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: binary-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/enroute
-          if-no-files-found: error
-          retention-days: 1
-
-  macos:
-    needs: [version, lint]
-    runs-on: macos-15
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - run: cargo build --release --locked -p enroute --bin enroute
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: binary-aarch64-apple-darwin
-          path: target/release/enroute
-          if-no-files-found: error
-          retention-days: 1
-
-  image:
-    needs: [version, linux]
+            platform: linux/arm64
     runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
         with:
-          name: binary-${{ matrix.target }}
-          path: ${{ runner.temp }}/binary
-
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - run: python3 -m pip install ziglang==0.17.0
+      - run: cargo install cargo-zigbuild --version 0.23.4 --locked
+      - run: cargo zigbuild --release --locked -p enroute --bin enroute --target ${{ matrix.target }}.2.28
       - name: Write the image context
         run: |
           mkdir -p "${RUNNER_TEMP}/image"
-          install -m 755 "${RUNNER_TEMP}/binary/enroute" "${RUNNER_TEMP}/image/enroute"
+          install -m 755 "target/${{ matrix.target }}/release/enroute" "${RUNNER_TEMP}/image/enroute"
           cp -R proto "${RUNNER_TEMP}/image/proto"
           cat >"${RUNNER_TEMP}/image/Dockerfile" <<'EOF'
           FROM debian:bookworm-slim
           RUN apt-get update \
               && apt-get install -y --no-install-recommends ca-certificates \
               && rm -rf /var/lib/apt/lists/*
-          ARG ENROUTE_COMMIT
-          ARG ENROUTE_VERSION
-          LABEL org.opencontainers.image.title="enroute" \
-                org.opencontainers.image.description="The headless Git platform." \
-                org.opencontainers.image.source="https://github.com/enroute-sh/enroute" \
-                org.opencontainers.image.licenses="Apache-2.0" \
-                org.opencontainers.image.revision="${ENROUTE_COMMIT}" \
-                org.opencontainers.image.version="${ENROUTE_VERSION}"
           COPY enroute /usr/local/bin/enroute
           COPY proto /usr/share/enroute/proto
           VOLUME /var/lib/enroute
           EXPOSE 8080 50051 7400
           ENTRYPOINT ["/usr/local/bin/enroute"]
           EOF
-
       - uses: docker/setup-buildx-action@v4
-
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - id: build
         uses: docker/build-push-action@v7
         with:
@@ -229,91 +77,38 @@ jobs:
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
-          build-args: |
-            ENROUTE_COMMIT=${{ github.sha }}
-            ENROUTE_VERSION=${{ needs.version.outputs.version }}
-
-      - name: Hand the digest on
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          mkdir -p "${RUNNER_TEMP}/digests"
-          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
-
+          labels: |
+            org.opencontainers.image.source=https://github.com/zed-industries/enroute
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.revision=${{ needs.source.outputs.commit }}
+      - run: echo "${IMAGE}@${{ steps.build.outputs.digest }}" > digest
       - uses: actions/upload-artifact@v7
         with:
-          name: digest-${{ matrix.runner }}
-          path: ${{ runner.temp }}/digests/*
+          name: digest-${{ matrix.target }}
+          path: digest
           if-no-files-found: error
           retention-days: 1
 
   merge:
-    needs: [version, image]
+    needs: [source, image]
     runs-on: ubuntu-24.04
     permissions:
       packages: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          path: ${{ runner.temp }}/digests
           pattern: digest-*
-          merge-multiple: true
-
       - uses: docker/setup-buildx-action@v4
-
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Join the images and tag them
-        working-directory: ${{ runner.temp }}/digests
+      - name: Publish the multi-architecture image
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ env.IMAGE }}:sha-${{ needs.source.outputs.commit }}
         run: |
-          docker buildx imagetools create \
-            --tag "${IMAGE}:latest" \
-            --tag "${IMAGE}:${VERSION}" \
-            --tag "${IMAGE}:sha-${GITHUB_SHA}" \
-            $(printf "${IMAGE}@sha256:%s " *)
-
-      - name: Say what it holds
-        run: docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA}"
-
-  archives:
-    needs: [version, linux, macos]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
-        with:
-          path: ${{ runner.temp }}/binaries
-          pattern: binary-*
-
-      - name: Pack the archives
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          mkdir -p "${RUNNER_TEMP}/dist"
-          for binary in "${RUNNER_TEMP}"/binaries/binary-*/enroute; do
-            target="$(basename "$(dirname "${binary}")")"
-            name="enroute-${VERSION}-${target#binary-}"
-            mkdir -p "${RUNNER_TEMP}/${name}"
-            install -m 755 "${binary}" "${RUNNER_TEMP}/${name}/enroute"
-            cp LICENSE NOTICE "${RUNNER_TEMP}/${name}/"
-            tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/dist/${name}.tar.gz" "${name}"
-          done
-
-      - name: Sum the archives
-        working-directory: ${{ runner.temp }}/dist
-        run: sha256sum -- *.tar.gz >SHA256SUMS
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: enroute-${{ needs.version.outputs.version }}
-          path: ${{ runner.temp }}/dist/*
-          if-no-files-found: error
+          mapfile -t images < <(cat digest-*/digest)
+          test "${#images[@]}" = 2
+          docker buildx imagetools create --tag "${TAG}" "${images[@]}"
+          docker buildx imagetools inspect "${TAG}"
