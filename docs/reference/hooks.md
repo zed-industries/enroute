@@ -37,7 +37,12 @@ signing_key = "${ENROUTE_HOOK_SIGNING_KEY}"
 ```
 
 List any subset. Enroute does not start if the list holds an unknown name.
-When `enabled` is not empty, `endpoint_url` and `signing_key` are required.
+When you enable a hook, set `endpoint_url` and exactly one of `signing_key`
+and `signing_key_file`. To use a mounted secret, replace the `signing_key`
+line with `signing_key_file = "/run/secrets/hook-signing-key.pem"`.
+Enroute reads the local PKCS#8 Ed25519 PEM file at startup. Restart Enroute
+after you rotate the key.
+
 Without `enabled`, Enroute calls no hook, even if you set `endpoint_url`.
 
 A hook that is not enabled takes its default:

@@ -114,15 +114,16 @@ role = "both"
 [hooks]
 # The hooks to call. Every hook is opt-in: leave the table out and git reads
 # and writes with no check. A hook not listed takes the default that
-# docs/reference/hooks.md gives. The other keys are required when a hook is
-# listed.
+# docs/reference/hooks.md gives. If you enable hooks, set the endpoint
+# and one signing key source.
 enabled = ["authorize", "visible_refs", "pre_receive", "post_receive"]
 # Where your application answers. Every hook call is a POST to this one URL.
 # Keep the path in whatever namespace your framework reserves for machine
 # traffic: a compute serves repositories at paths named after repositories, so a
 # hook at `/enroute/hooks` is a hook a repository named `enroute` takes away.
 endpoint_url = "https://app.example.com/api/enroute/hooks"
-# Enroute holds this half, an application holds the public one.
+# To use a mounted key instead, replace the next line with:
+#   signing_key_file = "/run/secrets/hook-signing-key.pem"
 signing_key = "${ENROUTE_HOOK_SIGNING_KEY}"
 # How long your application has to answer before the git request fails. Your
 # budget, not Enroute's: raise it for a heavy cold start, lower it to fail fast.

@@ -112,8 +112,9 @@ reading its body. Generate a separate key for each environment:
 openssl genpkey -algorithm ed25519 -out hook-signing-key.pem
 ```
 
-Reference the private key through `ENROUTE_HOOK_SIGNING_KEY`. `enroute dev`
-keeps a generated key in its directory. Use that key only for local
+Mount the private key as a read-only file and set `hooks.signing_key_file`
+to its path, or set `hooks.signing_key` to `"${ENROUTE_HOOK_SIGNING_KEY}"`.
+`enroute dev` keeps a generated key in its directory. Use that key only for local
 development. See
 [Verify hook signatures](../reference/verify-the-signature.md).
 

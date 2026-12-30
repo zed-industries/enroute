@@ -112,6 +112,10 @@ missing variable stops loading, `$$` produces `$`, and bare `$NAME` is
 rejected. Expansion is single-pass. Credentials are redacted in logs, but any
 process that can inspect Enroute's environment can read them.
 
+If you mount the hook signing key as a file, replace `signing_key` with
+`signing_key_file = "/run/secrets/hook-signing-key.pem"`. Enroute expands
+environment variables in the path, not in the file contents.
+
 ## Validation and reloads
 
 Unknown keys are rejected. Configuration is read once, so any change requires a

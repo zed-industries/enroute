@@ -355,12 +355,12 @@ pub struct Hooks {
     /// Where the application answers, required when a hook is enabled.
     #[serde(default, deserialize_with = "optional_url")]
     pub endpoint_url: Option<url::Url>,
-    /// The Ed25519 private key, in PEM, that every call is signed with.
-    ///
-    /// Required when a hook is enabled. Enroute holds this half and an
-    /// application holds only the public one — see docs/operate/security.md.
+    /// The PKCS#8 Ed25519 private key in PEM format.
     #[serde(default)]
     pub signing_key: Option<Secret>,
+    /// A local PEM file to read at startup instead of `signing_key`.
+    #[serde(default, deserialize_with = "expand::optional::deserialize")]
+    pub signing_key_file: Option<String>,
     /// How long an application has to answer before its git request fails.
     ///
     /// Generous by default for a cold serverless start.
@@ -479,19 +479,27 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns an error if the signing key is not an Ed25519 PKCS#8 PEM.
+    /// Returns an error if the key cannot be read or is not an Ed25519 PKCS#8 PEM.
     pub fn endpoint(&self) -> Result<Option<crate::Endpoint>> {
         let hooks = &self.hooks;
-        let Some((enabled, url, key)) = hooks.called()? else {
+        let Some((url, key)) = hooks.called()? else {
             return Ok(None);
         };
-        let signing_key = enroute_signature::SigningKey::from_pem(key.expose())
-            .map_err(|error| anyhow::anyhow!("hooks.signing_key: {error}"))?;
+        let signing_key = match key {
+            HookKey::Inline(secret) => enroute_signature::SigningKey::from_pem(secret.expose())
+                .map_err(|error| anyhow::anyhow!("hooks.signing_key: {error}"))?,
+            HookKey::File(path) => {
+                let pem =
+                    std::fs::read_to_string(path).context("reading hooks.signing_key_file")?;
+                enroute_signature::SigningKey::from_pem(&pem)
+                    .map_err(|error| anyhow::anyhow!("hooks.signing_key_file: {error}"))?
+            }
+        };
         Ok(Some(crate::Endpoint {
             url: url.clone(),
             signing_key,
             timeout: hooks.timeout,
-            enabled,
+            enabled: hooks.enabled.clone(),
             pre_receive_mode: hooks.pre_receive_mode,
         }))
     }
@@ -515,14 +523,22 @@ impl std::str::FromStr for Config {
     }
 }
 
+enum HookKey<'a> {
+    Inline(&'a Secret),
+    File(&'a str),
+}
+
 impl Hooks {
-    /// The hooks to call, where, and the key to sign with, or `None` when no
-    /// hook is enabled.
+    /// The endpoint and signing key source, or `None` when no hook is enabled.
     ///
     /// # Errors
     ///
     /// Returns an error if the keys do not agree.
-    fn called(&self) -> Result<Option<(BTreeSet<Hook>, &url::Url, &Secret)>> {
+    fn called(&self) -> Result<Option<(&url::Url, HookKey<'_>)>> {
+        anyhow::ensure!(
+            self.signing_key.is_none() || self.signing_key_file.is_none(),
+            "set only one of hooks.signing_key and hooks.signing_key_file"
+        );
         if self.enabled.is_empty() {
             return Ok(None);
         }
@@ -533,8 +549,12 @@ impl Hooks {
         let key = self
             .signing_key
             .as_ref()
-            .context("hooks.signing_key is required when a hook is enabled")?;
-        Ok(Some((self.enabled.clone(), url, key)))
+            .map(HookKey::Inline)
+            .or_else(|| self.signing_key_file.as_deref().map(HookKey::File))
+            .context(
+                "hooks.signing_key or hooks.signing_key_file is required when a hook is enabled",
+            )?;
+        Ok(Some((url, key)))
     }
 }
 
@@ -594,6 +614,7 @@ impl Default for Hooks {
             enabled: BTreeSet::new(),
             endpoint_url: None,
             signing_key: None,
+            signing_key_file: None,
             timeout: Hooks::timeout(),
             pre_receive_mode: PreReceiveMode::Commands,
         }
@@ -1085,12 +1106,60 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_can_use_a_mounted_signing_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("key.pem");
+        std::fs::write(&path, test_support::hooks::SIGNING_KEY_PEM).unwrap();
+        let toml = format!(
+            "{NODE}[hooks]\nenabled = [\"authorize\"]\n\
+             endpoint_url = \"https://a/h\"\nsigning_key_file = '{}'\n",
+            path.display()
+        );
+        let config = Config::from_str(&toml).unwrap();
+        let endpoint = config.endpoint().unwrap().unwrap();
+        assert_eq!(
+            endpoint.signing_key.keyid(),
+            test_support::hooks::signing_key().keyid()
+        );
+    }
+
+    #[test]
+    fn an_unreadable_or_invalid_key_file_stops_startup_without_printing_its_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("key.pem");
+        let toml = format!(
+            "{NODE}[hooks]\nenabled = [\"authorize\"]\n\
+             endpoint_url = \"https://a/h\"\nsigning_key_file = '{}'\n",
+            path.display()
+        );
+        let config = Config::from_str(&toml).unwrap();
+        let error = config.endpoint().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotFound
+        );
+
+        std::fs::write(&path, "not-a-key").unwrap();
+        let error = format!("{:#}", config.endpoint().unwrap_err());
+        assert!(error.contains("hooks.signing_key_file"), "{error}");
+        assert!(!error.contains("not-a-key"));
+    }
+
+    #[test]
     fn an_enabled_hook_needs_an_endpoint_and_a_key() {
         let toml = format!("{NODE}[hooks]\nenabled = [\"pre_receive\"]\n");
         let error = format!("{:#}", Config::from_str(&toml).unwrap_err());
         assert!(error.contains("endpoint_url"), "{error}");
 
-        let toml = format!("{NODE}[hooks]\nenabled = []\n");
+        let toml = format!("{toml}endpoint_url = \"https://a/h\"\n");
+        let error = Config::from_str(&toml).unwrap_err().to_string();
+        assert!(error.contains("hooks.signing_key_file"), "{error}");
+
+        let toml = format!("{toml}signing_key = \"pem\"\nsigning_key_file = \"key.pem\"\n");
+        let error = Config::from_str(&toml).unwrap_err().to_string();
+        assert!(error.contains("only one"), "{error}");
+
+        let toml = format!("{NODE}[hooks]\nenabled = []\nsigning_key_file = \"missing.pem\"\n");
         let config = Config::from_str(&toml).expect("no hook enabled");
         assert!(config.endpoint().unwrap().is_none());
     }

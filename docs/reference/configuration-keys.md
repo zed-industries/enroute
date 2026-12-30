@@ -23,7 +23,8 @@ is bytes. `MiB` and `GiB` are powers of 1024, and `MB` and `GB` are powers of
 | `hooks.enabled` | `[]` | Hooks Enroute calls: any of `authorize`, `visible_refs`, `pre_receive`, `post_receive` |
 | `hooks.endpoint_url` | none | URL your application answers hooks on. Required when `enabled` is not empty |
 | `hooks.pre_receive_mode` | `"commands"` | `"commands"` or `"objects"`. `"objects"` makes the pushed objects readable through the API during `pre_receive`, at the cost of a second log entry per push. Ignored unless `pre_receive` is enabled. See [Read the pushed objects](hooks.md#read-the-pushed-objects) |
-| `hooks.signing_key` | none | PEM Ed25519 private key, PKCS#8. Required when `enabled` is not empty |
+| `hooks.signing_key` | none | PKCS#8 Ed25519 private key in PEM format. If you enable hooks, set either `signing_key` or `signing_key_file`, not both |
+| `hooks.signing_key_file` | none | Local path to a file containing the same PEM key. Enroute resolves relative paths from its working directory and reads the file at startup |
 | `hooks.timeout` | `"10s"` | Hook response timeout. Longer than zero |
 | `listen.api` | `0.0.0.0:50051` | gRPC listener. A `ledger` node does not bind it |
 | `listen.git` | `0.0.0.0:8080` | Git HTTP listener. A `ledger` node does not bind it |
